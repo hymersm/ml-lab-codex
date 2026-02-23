@@ -1,0 +1,182 @@
+{
+  "info": {
+    "name": "Auth Shape Lab",
+    "_postman_id": "8a404fb7-9f6f-4b34-a68d-c21b3cc03731",
+    "description": "Synthetic IdP + token exchange anomaly detection lab.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8000" },
+    { "key": "datasetId", "value": "" },
+    { "key": "featureSetId", "value": "" },
+    { "key": "modelId", "value": "" },
+    { "key": "runId", "value": "" },
+    { "key": "windowId", "value": "" },
+    { "key": "promotedModelId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Health",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health"
+      }
+    },
+    {
+      "name": "2. Generate Synthetic Baseline",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/synthetic/generate",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"tenants\": 1,\n  \"users_per_tenant\": 30,\n  \"services_per_tenant\": 10,\n  \"days\": 14,\n  \"scenario\": \"baseline_v1\",\n  \"seed\": 42\n}"
+        }
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "const json = pm.response.json();",
+            "pm.collectionVariables.set('datasetId', json.dataset_id);"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "3. Inject Refresh Storm",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/synthetic/inject",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"dataset_id\": \"{{datasetId}}\",\n  \"injector_type\": \"refresh_storm\",\n  \"params\": {\n    \"rate_multiplier\": 12,\n    \"start_day\": 10,\n    \"duration_hours\": 6\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "4. Build Features",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/features/build",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"dataset_id\": \"{{datasetId}}\",\n  \"window_size_minutes\": 15\n}"
+        }
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "const json = pm.response.json();",
+            "pm.collectionVariables.set('featureSetId', json.feature_set_id);"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "5. Train Model",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/model/train",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"feature_set_id\": \"{{featureSetId}}\",\n  \"model_type\": \"isolation_forest\",\n  \"segment_by\": [\"actor_type\"],\n  \"params\": {\n    \"n_estimators\": 200,\n    \"contamination\": 0.01\n  },\n  \"seed\": 42\n}"
+        }
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "const json = pm.response.json();",
+            "pm.collectionVariables.set('modelId', json.model_id);"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "6. Score",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/model/score",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": \"{{modelId}}\",\n  \"feature_set_id\": \"{{featureSetId}}\",\n  \"threshold\": {\n    \"method\": \"quantile\",\n    \"value\": 0.99\n  },\n  \"top_n\": 25\n}"
+        }
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "const json = pm.response.json();",
+            "pm.collectionVariables.set('runId', json.run_id);",
+            "if (json.anomalies && json.anomalies.length > 0) {",
+            "  pm.collectionVariables.set('windowId', json.anomalies[0].window_id);",
+            "}"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "7. Get Anomalies",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/runs/{{runId}}/anomalies?min_score=0&limit=50"
+      }
+    },
+    {
+      "name": "8. Label Accepted Baseline",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/feedback/label",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"run_id\": \"{{runId}}\",\n  \"window_ids\": [\"{{windowId}}\"],\n  \"label\": \"ACCEPTED_BASELINE\",\n  \"comment\": \"Expected refresh behavior change\"\n}"
+        }
+      }
+    },
+    {
+      "name": "9. Promote",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/feedback/promote",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": \"{{modelId}}\",\n  \"run_id\": \"{{runId}}\",\n  \"window_ids\": [\"{{windowId}}\"]\n}"
+        }
+      },
+      "event": [{
+        "listen": "test",
+        "script": {
+          "type": "text/javascript",
+          "exec": [
+            "const json = pm.response.json();",
+            "pm.collectionVariables.set('promotedModelId', json.new_model_id);"
+          ]
+        }
+      }]
+    },
+    {
+      "name": "10. Score After Promotion",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/model/score",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"model_id\": \"{{promotedModelId}}\",\n  \"feature_set_id\": \"{{featureSetId}}\",\n  \"threshold\": {\n    \"method\": \"quantile\",\n    \"value\": 0.99\n  },\n  \"top_n\": 25\n}"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.pyc
+
+.venv/
+build/
+
+/data/events/*.parquet
+/data/features/*.parquet
+/data/scored/*.parquet
+/data/models/*.joblib
+
+.DS_Store
